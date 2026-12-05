@@ -5,6 +5,16 @@ All notable changes to this extension will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.14] - 2026-12-05
+
+### Changed
+
+- `deepclone_hydrate()` checks the types of properties inline when the value
+  needs no conversion, and doesn't look up the declaration of a mangled key
+  twice. Protected keys don't walk the parent classes anymore. Writing 8 typed
+  properties needs 8% fewer instructions. For a class that has 4 parents,
+  writing protected properties needs 31% fewer.
+
 ## [0.8.13] - 2026-11-22
 
 ### Fixed
