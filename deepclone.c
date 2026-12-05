@@ -7127,7 +7127,11 @@ PHP_FUNCTION(deepclone_hydrate)
 			dc_write_std_property(obj, real_name, &copy);
 		} else {
 			zend_property_info *pi = NULL;
-			zval *zv = is_mangled ? declared : zend_hash_find(&scope_ce->properties_info, real_name);
+			/* A mangled key found its declaration already. Names taken from
+			 * the input have a hash, except integer keys converted to strings. */
+			zval *zv = is_mangled ? declared
+				: prop_key_owned ? zend_hash_find(&scope_ce->properties_info, real_name)
+				: zend_hash_find_known_hash(&scope_ce->properties_info, real_name);
 			if (zv) pi = Z_PTR_P(zv);
 
 			if (dc_is_backed_declared_property(pi)) {
