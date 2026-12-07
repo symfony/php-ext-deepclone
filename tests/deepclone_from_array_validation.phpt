@@ -38,6 +38,14 @@ check('properties obj_id out of range',
 check('prepared object id out of range', ['classes' => 'stdClass', 'objectMeta' => 1, 'prepared' => 99]);
 check('prepared ref id unknown', ['classes' => '', 'objectMeta' => 0, 'prepared' => -99]);
 
+$packed = [0, 0, 0];
+unset($packed[1]);
+$payload = ['classes' => 'stdClass', 'objectMeta' => 1, 'prepared' => $packed];
+$restored = deepclone_from_array($payload + ['mask' => [0 => true, 2 => true]]);
+var_dump(array_keys($restored), $restored[0] instanceof stdClass, $restored[0] === $restored[2]);
+check('packed hole', $payload + ['mask' => [1 => false]]);
+check('packed out of range', $payload + ['mask' => [PHP_INT_MAX => false]]);
+
 // objectMeta flags wakeup but states is missing the matching entry.
 check('wakeup advertised but no states',
     ['classes' => 'stdClass', 'objectMeta' => [[0, 1]], 'prepared' => 0]);
@@ -76,6 +84,16 @@ states refs unknown id: ValueError: deepclone_from_array(): Argument #1 ($data) 
 properties obj_id out of range: ValueError: deepclone_from_array(): Argument #1 ($data) "properties" entry for "stdClass::x" references unknown object id 99
 prepared object id out of range: ValueError: deepclone_from_array(): Argument #1 ($data) "prepared" references unknown object id 99
 prepared ref id unknown: ValueError: deepclone_from_array(): Argument #1 ($data) "prepared" references unknown ref id 99
+array(2) {
+  [0]=>
+  int(0)
+  [1]=>
+  int(2)
+}
+bool(true)
+bool(true)
+packed hole: ValueError: deepclone_from_array(): malformed payload, hard-ref slot must be of type int, null given
+packed out of range: ValueError: deepclone_from_array(): malformed payload, hard-ref slot must be of type int, null given
 wakeup advertised but no states: ValueError: deepclone_from_array(): Argument #1 ($data) "objectMeta" entry 0 flags object for state replay but no matching "states" entry was found
 unserialize advertised but no states: ValueError: deepclone_from_array(): Argument #1 ($data) "objectMeta" entry 0 flags object for state replay but no matching "states" entry was found
 states wakeup entry without positive meta: ValueError: deepclone_from_array(): Argument #1 ($data) "states" has a __wakeup entry for object id 0 but "objectMeta" does not flag it for __wakeup
