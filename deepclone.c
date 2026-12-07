@@ -1859,7 +1859,22 @@ static void dc_mask_cleanup(zval *mask)
 	}
 	SEPARATE_ARRAY(mask);
 	HashTable *mht = Z_ARRVAL_P(mask);
-	zend_hash_apply(mht, dc_mask_cleanup_apply);
+	/* The inline walk helps when most slots are markers. Keep the engine's
+	 * apply loop for sparse masks, where removing placeholders dominates. */
+	uint32_t n = mht->nNumUsed;
+	if (HT_IS_PACKED(mht) && n >= 32
+	 && Z_TYPE(mht->arPacked[n - 1]) == IS_TRUE
+	 && Z_TYPE(mht->arPacked[n / 2 + 1]) == IS_TRUE
+	 && Z_TYPE(mht->arPacked[n / 4 + 1]) == IS_TRUE) {
+		zval *v;
+		ZEND_HASH_PACKED_FOREACH_VAL(mht, v) {
+			if (dc_mask_cleanup_apply(v) == ZEND_HASH_APPLY_REMOVE) {
+				zend_hash_packed_del_val(mht, v);
+			}
+		} ZEND_HASH_FOREACH_END();
+	} else {
+		zend_hash_apply(mht, dc_mask_cleanup_apply);
+	}
 
 	if (zend_hash_num_elements(mht) == 0) {
 		zval_ptr_dtor(mask);
@@ -3507,6 +3522,36 @@ static bool dc_sleep_properties(dc_ctx *ctx, zval *src, HashTable *names, HashTa
 	return ok;
 }
 
+/* Scalar properties can be transposed without snapshotting or walking them. */
+static zend_never_inline bool dc_copy_scalar_std_properties(dc_ctx *ctx, HashTable *properties,
+	zend_string *scope, uint32_t id)
+{
+	zend_string *name;
+	zval *value;
+	ZEND_HASH_FOREACH_STR_KEY_VAL(properties, name, value) {
+		if (!name || Z_TYPE_P(value) > IS_STRING) {
+			return false;
+		}
+	} ZEND_HASH_FOREACH_END();
+
+	if (Z_ISUNDEF(ctx->properties)) {
+		array_init_size(&ctx->properties, 1);
+	}
+	zval *out_scope = zend_hash_find_known_hash(Z_ARRVAL(ctx->properties), scope);
+	if (!out_scope) {
+		zval new_ht;
+		array_init_size(&new_ht, 4);
+		out_scope = zend_hash_add_new(Z_ARRVAL(ctx->properties), scope, &new_ht);
+	}
+	HashTable *scope_ht = Z_ARRVAL_P(out_scope);
+	ZEND_HASH_FOREACH_STR_KEY_VAL(properties, name, value) {
+		zval *out_name = dc_name_subarray(scope_ht, name, true);
+		Z_TRY_ADDREF_P(value);
+		zend_hash_index_add_new(Z_ARRVAL_P(out_name), id, value);
+	} ZEND_HASH_FOREACH_END();
+	return true;
+}
+
 /* Process an object value: pool it, walk its properties, write the resulting
  * pool ID to *dst and the marker to *mask_dst.
  *
@@ -3581,11 +3626,19 @@ static void dc_process_object(dc_ctx *ctx, zval *src, zval *dst, zval *mask_dst)
 	ZVAL_PTR(&zentry, entry);
 	zend_hash_index_add_new(&ctx->object_pool, handle, &zentry);
 
-	array_init(&props_zval);
-
 	/* ── stdClass fast path ─────────────────────── */
 	if (ce == zend_standard_class_def) {
 		HashTable *ht = obj->properties;
+		if (!ht || zend_hash_num_elements(ht) == 0
+		 || (!HT_IS_PACKED(ht) && ht->nNextFreeElement == ZEND_LONG_MIN
+		  && Z_TYPE(ht->arData[ht->nNumUsed - 1].val) <= IS_STRING
+		  && (ht->nNumUsed < 2 || Z_TYPE(ht->arData[1].val) <= IS_STRING)
+		  && dc_copy_scalar_std_properties(ctx, ht, ce->name, entry->id))) {
+			entry->cidx = dc_class_index(ctx, ce->name);
+			ctx->objects_count++;
+			goto replace_with_id;
+		}
+		array_init(&props_zval);
 		if (ht && zend_hash_num_elements(ht) > 0) {
 			zval scope_arr;
 			HashTable *props = NULL;
@@ -3608,6 +3661,7 @@ static void dc_process_object(dc_ctx *ctx, zval *src, zval *dst, zval *mask_dst)
 		goto prepare_props;
 	}
 
+	array_init(&props_zval);
 	uint8_t ci = dc_get_class_info(ctx, ce);
 	has_unserialize = (ci & DC_CI_HAS_UNSERIALIZE) != 0;
 
