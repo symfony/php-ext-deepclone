@@ -4853,15 +4853,25 @@ static void dc_resolve(zval *value, zval *mask, zval *objects, uint32_t num_obje
 	}
 	zval result;
 	ZVAL_DUP(&result, value);
-	SEPARATE_ARRAY(&result);
+	HashTable *result_ht = Z_ARRVAL(result);
+	bool packed = HT_IS_PACKED(result_ht);
 
 	zend_string *mkey;
 	zend_ulong midx;
 	zval *mval;
 	ZEND_HASH_FOREACH_KEY_VAL(Z_ARRVAL_P(mask), midx, mkey, mval) {
-		zval *slot = mkey
-			? zend_hash_find(Z_ARRVAL(result), mkey)
-			: zend_hash_index_find(Z_ARRVAL(result), midx);
+		zval *slot;
+		if (mkey) {
+			slot = zend_hash_find(result_ht, mkey);
+		} else if (packed) {
+			/* Packed arrays may have holes, including in the middle. */
+			slot = midx < result_ht->nNumUsed ? &result_ht->arPacked[midx] : NULL;
+			if (slot && Z_ISUNDEF_P(slot)) {
+				slot = NULL;
+			}
+		} else {
+			slot = zend_hash_index_find(result_ht, midx);
+		}
 		if (UNEXPECTED(!slot)) {
 			if (Z_TYPE_P(mval) == IS_FALSE) {
 				zval_ptr_dtor(&result);
