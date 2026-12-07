@@ -45,9 +45,33 @@ echo json_encode(deepclone_to_array($s)['states']), "\n";
 $z = 1;
 $w = ['k' => [&$z, new stdClass()]];
 echo json_encode(deepclone_to_array([&$w, &$w])['refMasks']), "\n";
+
+// A dense packed mask still drops plain slots and nested masks that become empty.
+$obj = new stdClass();
+$dense = array_fill(0, 64, $obj);
+$plain = 12;
+$plainOnce = 13;
+$dense[4] = [$obj, &$plain];
+$dense[5] = [&$plainOnce];
+$dense[6] = 'scalar';
+$payload = deepclone_to_array($dense);
+var_dump(count($payload['mask']), $payload['mask'][4], isset($payload['mask'][5]), isset($payload['mask'][6]));
+$restored = deepclone_from_array($payload);
+var_dump($restored[4][0] === $restored[63], $restored[4][1], $restored[5][0], $restored[6]);
 ?>
 --EXPECT--
 bool(false)
 {"stdClass":{"a":[{"1":true}]}}
 {"2":[0,{"k":[1,1]},{"k":{"1":true}}]}
 {"1":{"k":{"1":true}}}
+int(62)
+array(1) {
+  [0]=>
+  bool(true)
+}
+bool(false)
+bool(false)
+bool(true)
+int(12)
+int(13)
+string(6) "scalar"
