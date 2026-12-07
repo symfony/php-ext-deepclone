@@ -1743,6 +1743,37 @@ static zend_always_inline zval *dc_unshared_ref_value(zval *val, HashTable *ht)
 	return val;
 }
 
+/* Keep the regular packed walk independent of the scalar fast path. */
+static zend_never_inline void dc_copy_packed_scalar_array(dc_ctx *ctx, HashTable *src_ht,
+	zval *dst_slots, zval *mask_slots, uint32_t n)
+{
+	zval *src_slots = src_ht->arPacked;
+	uint32_t i = 0;
+	while (i < n) {
+		if (EXPECTED(Z_TYPE(src_slots[i]) <= IS_STRING)) {
+			if (UNEXPECTED(dc_check_stack_limit())) return;
+			ZVAL_COPY(&dst_slots[i], &src_slots[i]);
+			i++;
+			continue;
+		}
+		dc_copy_value(ctx, dc_unshared_ref_value(&src_slots[i], src_ht), &dst_slots[i], &mask_slots[i]);
+		if (UNEXPECTED(EG(exception))) return;
+		i++;
+		/* Adjacent graph values end the scalar fast path. */
+		if (i < n && Z_TYPE(src_slots[i]) > IS_STRING) {
+			break;
+		}
+	}
+	zval *dst_slot = dst_slots + i;
+	zval *mask_slot = mask_slots + i;
+	ZEND_HASH_PACKED_FOREACH_FROM(src_ht, i) {
+		dc_copy_value(ctx, dc_unshared_ref_value(_z, src_ht), dst_slot, mask_slot);
+		if (UNEXPECTED(EG(exception))) return;
+		dst_slot++;
+		mask_slot++;
+	} ZEND_HASH_FOREACH_END();
+}
+
 static void dc_copy_array(dc_ctx *ctx, HashTable *src_ht, zval *dst, zval *mask_dst)
 {
 	zend_string *key;
@@ -1775,6 +1806,19 @@ static void dc_copy_array(dc_ctx *ctx, HashTable *src_ht, zval *dst, zval *mask_
 				ZEND_HASH_FILL_NEXT();
 			}
 		} ZEND_HASH_FILL_END();
+
+		/* Spread the probes to distinguish a scalar prefix from a scalar-heavy array. */
+		zval *src_slots = src_ht->arPacked;
+		if (n >= 32 && Z_TYPE(src_slots[1]) <= IS_STRING) {
+			uint32_t quarter = n / 4;
+			unsigned int scalars = (Z_TYPE(src_slots[quarter]) <= IS_STRING)
+				+ (Z_TYPE(src_slots[n / 2 + 1]) <= IS_STRING)
+				+ (Z_TYPE(src_slots[n - quarter + 2]) <= IS_STRING);
+			if (scalars >= 2) {
+				dc_copy_packed_scalar_array(ctx, src_ht, dst_ht->arPacked, mask_ht->arPacked, n);
+				return;
+			}
+		}
 
 		zval *dst_slot = dst_ht->arPacked;
 		zval *mask_slot = mask_ht->arPacked;
