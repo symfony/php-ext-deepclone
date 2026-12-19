@@ -6631,6 +6631,19 @@ PHP_FUNCTION(deepclone_from_array)
 							ZSTR_VAL(scope_name), ZSTR_VAL(prop_name), obj_id);
 					}
 					if (dc_is_backed_declared_property(use_pi)) {
+						/* Move an already type-compatible value into a plain slot.
+						 * Leave coercion, references and non-standard writes to the full writer. */
+						if (!DC_PROP_HAS_HOOKS(use_pi) && !zend_object_is_lazy(obj)
+						 && obj->handlers->write_property == zend_std_write_property
+						 && !Z_ISREF(final_val) && ZEND_TYPE_CONTAINS_CODE(use_pi->type, Z_TYPE(final_val))) {
+							zval *slot = OBJ_PROP(obj, use_pi->offset);
+							if (Z_TYPE_P(slot) == IS_UNDEF ? (Z_PROP_FLAG_P(slot) & IS_PROP_UNINIT)
+								: !(use_pi->flags & ZEND_ACC_READONLY) && !Z_REFCOUNTED_P(slot)) {
+								ZVAL_COPY_VALUE(slot, &final_val);
+								Z_PROP_FLAG_P(slot) &= ~(IS_PROP_UNINIT | IS_PROP_REINITABLE);
+								continue;
+							}
+						}
 						/* deepclone_from_array always uses setRawValue semantics
 						 * (flags=0): payload-driven, same policy as unserialize(). */
 						bool ok = dc_write_backed_property(obj, use_pi, prop_name, &final_val, DC_WRITE_LIKE_UNSERIALIZE);
