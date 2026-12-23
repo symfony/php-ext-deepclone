@@ -329,13 +329,50 @@ jobs:
           ts: ${{ matrix.ts }}
           args: --enable-deepclone
 
+  linux-binaries:
+    # On tag pushes, build the binaries that PIE downloads on Linux and upload
+    # them to the draft release, which is created if needed
+    name: "Linux binary ${{ matrix.php }} ${{ matrix.ts }} (${{ matrix.os }})"
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        php: ['8.2', '8.3', '8.4', '8.5', '8.6']
+        ts: [nts, zts]
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup PHP ${{ matrix.php }}
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+          tools: none
+        env:
+          phpts: ${{ matrix.ts }}
+
+      - name: Build and upload the binary
+        uses: php/pie-ext-binary-builder@cbe134360897f23793f23c2edc7602261d205a25 # 0.0.4
+        with:
+          configure-flags: --enable-deepclone
+          release-tag: ${{ github.ref_name }}
+          create-release: 'true'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
   release:
-    # On tag pushes, collect every Windows build artifact uploaded by the
-    # `windows` matrix above and attach the resulting DLLs to the GitHub
-    # release. PIE will then download the matching prebuilt DLL on Windows
-    # instead of asking the user to compile from source.
-    name: "Publish Windows DLLs to release"
-    needs: windows
+    # On tag pushes, attach the DLLs built by the `windows` matrix above to the
+    # draft release, once `linux-binaries` has uploaded its own binaries to it.
+    # Releases are immutable: check the binaries, then publish the draft by hand.
+    name: "Attach binaries to draft release"
+    needs: [windows, linux-binaries]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -345,3 +382,4 @@ jobs:
         with:
           release: ${{ github.ref }}
           token: ${{ secrets.GITHUB_TOKEN }}
+          draft: 'true'

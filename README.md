@@ -198,6 +198,9 @@ The extension requires PHP 8.2+, NTS or ZTS, 32 or 64-bit. Install it with
 pie install symfony/deepclone
 ```
 
+PIE downloads a prebuilt binary on Windows (x86_64) and on Linux with glibc
+(x86_64 and arm64), and compiles the extension on other platforms.
+
 Or build it:
 
 ```bash
